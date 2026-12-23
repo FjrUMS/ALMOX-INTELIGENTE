@@ -1,0 +1,6 @@
+{
+  "name": "ALMOX Inteligente",
+  "description": "Sistema SaaS multiplataforma de gestão inteligente de almoxarifados industriais com mapa interativo, QR Codes, controle de estoque, requisições e assistente de IA.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

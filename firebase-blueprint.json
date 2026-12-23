@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "UserDirectory": {
+      "title": "UserDirectory",
+      "description": "Private user index tracking approved/pending company memberships.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "activeCompanyId": { "type": "string", "maxLength": 128 },
+        "companyIds": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "companyIds", "updatedAt"]
+    },
+    "Company": {
+      "title": "Company",
+      "description": "Isolated tenant company workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "cnpj": { "type": "string", "maxLength": 32 },
+        "inviteCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "plan": { "type": "string", "enum": ["Starter", "Pro", "Enterprise"] },
+        "maxUsers": { "type": "number" },
+        "maxMaterials": { "type": "number" },
+        "primaryColor": { "type": "string", "maxLength": 24 },
+        "logoUrl": { "type": "string", "maxLength": 200000 },
+        "backgroundUrl": { "type": "string", "maxLength": 260000 },
+        "alertEmail": { "type": "string", "maxLength": 180 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "aislePrefix": { "type": "string", "maxLength": 24 },
+        "mapWidth": { "type": "number" },
+        "mapHeight": { "type": "number" },
+        "mapFloors": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "inviteCode", "plan", "maxUsers", "maxMaterials", "primaryColor", "ownerUid", "createdAt", "updatedAt"]
+    },
+    "CompanyMember": {
+      "title": "CompanyMember",
+      "description": "Membership, approval status, and role assignment within a company.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 180 },
+        "role": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["pending", "approved", "suspended"] },
+        "jobTitle": { "type": "string", "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 80 },
+        "accessLevel": { "type": "number" },
+        "allowedCategories": { "type": "array" },
+        "allowedScreens": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "companyId", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "CustomRole": {
+      "title": "CustomRole",
+      "description": "Granular RBAC permissions profile inside a company.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 240 },
+        "permissions": { "type": "object" },
+        "allowedCategories": { "type": "array" },
+        "isSystem": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "permissions", "isSystem", "updatedAt"]
+    },
+    "MapElement": {
+      "title": "MapElement",
+      "description": "Interactive warehouse floor plan element.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["aisle", "rack", "shelf", "position", "receiving", "shipping", "storage", "obstacle", "wall", "entrance"] },
+        "label": { "type": "string", "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 32 },
+        "floorId": { "type": "string", "maxLength": 64 },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "color": { "type": "string", "maxLength": 24 },
+        "aisleName": { "type": "string", "maxLength": 48 },
+        "shelvesCount": { "type": "number" },
+        "positionsCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "type", "label", "x", "y", "width", "height", "color", "updatedAt"]
+    },
+    "Material": {
+      "title": "Material",
+      "description": "Industrial warehouse material SKU.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "code": { "type": "string", "maxLength": 48 },
+        "normalizedCode": { "type": "string", "maxLength": 48 },
+        "description": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "maxLength": 80 },
+        "unit": { "type": "string", "maxLength": 32 },
+        "allowDecimal": { "type": "boolean" },
+        "quantity": { "type": "number" },
+        "minQuantity": { "type": "number" },
+        "aisle": { "type": "string", "maxLength": 48 },
+        "rack": { "type": "string", "maxLength": 48 },
+        "shelf": { "type": "string", "maxLength": 48 },
+        "position": { "type": "string", "maxLength": 48 },
+        "mapElementId": { "type": "string", "maxLength": 128 },
+        "qrCodeValue": { "type": "string", "maxLength": 160 },
+        "responsibleName": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "name", "code", "normalizedCode", "category", "unit", "allowDecimal", "quantity", "minQuantity", "qrCodeValue", "responsibleName", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MaterialCodeIndex": {
+      "title": "MaterialCodeIndex",
+      "description": "Uniqueness index for manual material codes within a company.",
+      "type": "object",
+      "properties": {
+        "materialId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 48 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["materialId", "code", "createdAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable transaction record for stock entry, withdrawal, or transfer.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "materialName": { "type": "string", "maxLength": 140 },
+        "materialCode": { "type": "string", "maxLength": 48 },
+        "unit": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["entrada", "saida", "transferencia", "ajuste"] },
+        "quantity": { "type": "number" },
+        "previousBalance": { "type": "number" },
+        "newBalance": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 80 },
+        "responsibleName": { "type": "string", "maxLength": 120 },
+        "responsibleUid": { "type": "string", "maxLength": 128 },
+        "previousLocation": { "type": "string", "maxLength": 160 },
+        "newLocation": { "type": "string", "maxLength": 160 },
+        "requisitionId": { "type": "string", "maxLength": 128 },
+        "requisitionNumber": { "type": "string", "maxLength": 48 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "materialId", "materialName", "materialCode", "unit", "type", "quantity", "previousBalance", "newBalance", "reason", "responsibleName", "responsibleUid", "createdAt"]
+    },
+    "MaterialRequisition": {
+      "title": "MaterialRequisition",
+      "description": "Material request linked strictly to an existing material ID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "number": { "type": "string", "maxLength": 48 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "materialName": { "type": "string", "maxLength": 140 },
+        "materialCode": { "type": "string", "maxLength": 48 },
+        "unit": { "type": "string", "maxLength": 32 },
+        "quantity": { "type": "number" },
+        "usageLocation": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "requesterName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pendente", "Em análise", "Aprovada", "Separando material", "Atendida", "Recusada", "Cancelada"] },
+        "statusNote": { "type": "string", "maxLength": 300 },
+        "linkedMovementId": { "type": "string", "maxLength": 128 },
+        "handledByUid": { "type": "string", "maxLength": 128 },
+        "handledByName": { "type": "string", "maxLength": 120 },
+        "isNewMaterial": { "type": "boolean" },
+        "writeOffStatus": { "type": "string", "enum": ["pendente", "realizada"] },
+        "writeOffAt": { "type": "string", "format": "date-time" },
+        "writeOffByUid": { "type": "string", "maxLength": 128 },
+        "writeOffByName": { "type": "string", "maxLength": 120 },
+        "writeOffNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "number", "materialId", "materialName", "materialCode", "unit", "quantity", "usageLocation", "requesterUid", "requesterName", "status", "createdAt", "updatedAt"]
+    },
+    "OnboxRequest": {
+      "title": "OnboxRequest",
+      "description": "Purchase request sent to Suprimentos via ONBOX grouped in Tuesday-to-Monday periods.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "number": { "type": "string", "maxLength": 48 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "materialName": { "type": "string", "maxLength": 140 },
+        "materialCode": { "type": "string", "maxLength": 48 },
+        "isNewMaterial": { "type": "boolean" },
+        "unit": { "type": "string", "maxLength": 32 },
+        "quantity": { "type": "number" },
+        "usageLocation": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "requesterUid": { "type": "string", "maxLength": 128 },
+        "requesterName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Pendente", "Em análise", "Aprovada", "Separando material", "Atendida", "Recusada", "Cancelada"] },
+        "statusNote": { "type": "string", "maxLength": 300 },
+        "handledByUid": { "type": "string", "maxLength": 128 },
+        "handledByName": { "type": "string", "maxLength": 120 },
+        "periodKey": { "type": "string", "maxLength": 32 },
+        "periodStart": { "type": "string", "maxLength": 16 },
+        "periodEnd": { "type": "string", "maxLength": 16 },
+        "periodLabel": { "type": "string", "maxLength": 160 },
+        "periodShortLabel": { "type": "string", "maxLength": 40 },
+        "deferredAfterCutoff": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "number", "materialId", "materialName", "materialCode", "unit", "quantity", "usageLocation", "requesterUid", "requesterName", "status", "periodKey", "periodStart", "periodEnd", "periodLabel", "periodShortLabel", "createdAt", "updatedAt"]
+    },
+    "LowStockAlert": {
+      "title": "LowStockAlert",
+      "description": "Deduplicated low-stock notification alert per material.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "materialId": { "type": "string", "maxLength": 128 },
+        "materialName": { "type": "string", "maxLength": 140 },
+        "materialCode": { "type": "string", "maxLength": 48 },
+        "unit": { "type": "string", "maxLength": 32 },
+        "currentQuantity": { "type": "number" },
+        "minQuantity": { "type": "number" },
+        "location": { "type": "string", "maxLength": 160 },
+        "criticality": { "type": "string", "enum": ["Zerado", "Crítico", "Baixo"] },
+        "acknowledged": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "materialId", "materialName", "materialCode", "currentQuantity", "minQuantity", "criticality", "acknowledged", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable LGPD and security audit record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "maxLength": 80 },
+        "entityType": { "type": "string", "maxLength": 48 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "companyId", "actorUid", "actorName", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "InviteLookup": {
+      "title": "InviteLookup",
+      "description": "Minimal non-PII invite code pointer allowing users to request access to a company.",
+      "type": "object",
+      "properties": {
+        "inviteCode": { "type": "string", "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "companyId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteCode", "companyId", "companyName", "ownerUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/userDirectory/{uid}": {
+      "schema": { "$ref": "#/entities/UserDirectory" },
+      "description": "Owner-only directory of company memberships."
+    },
+    "/inviteCodes/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteLookup" },
+      "description": "Lookup index mapping company invite codes to companyId for access requests."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Tenant company workspace metadata and branding settings."
+    },
+    "/companies/{companyId}/members/{uid}": {
+      "schema": { "$ref": "#/entities/CompanyMember" },
+      "description": "Company members, pending requests, approval state, and role."
+    },
+    "/companies/{companyId}/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/CustomRole" },
+      "description": "Company-specific customizable RBAC roles."
+    },
+    "/companies/{companyId}/mapElements/{elementId}": {
+      "schema": { "$ref": "#/entities/MapElement" },
+      "description": "Warehouse floor map elements."
+    },
+    "/companies/{companyId}/materials/{materialId}": {
+      "schema": { "$ref": "#/entities/Material" },
+      "description": "Company materials catalog."
+    },
+    "/companies/{companyId}/materialCodes/{normalizedCode}": {
+      "schema": { "$ref": "#/entities/MaterialCodeIndex" },
+      "description": "Company-scoped uniqueness guard for manual material codes."
+    },
+    "/companies/{companyId}/movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Immutable stock movement history ledger."
+    },
+    "/companies/{companyId}/requisitions/{requisitionId}": {
+      "schema": { "$ref": "#/entities/MaterialRequisition" },
+      "description": "Material requisitions linked to existing material IDs or new uncoded requests, tracked in Baixa."
+    },
+    "/companies/{companyId}/onboxRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/OnboxRequest" },
+      "description": "ONBOX purchase requests grouped by Tuesday-to-Monday periods."
+    },
+    "/companies/{companyId}/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/LowStockAlert" },
+      "description": "Deduplicated low-stock alerts."
+    },
+    "/companies/{companyId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit log entries."
+    }
+  }
+}

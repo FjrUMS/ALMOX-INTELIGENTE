@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-obsidian: #0A0C10;
+  --color-graphite: #11141B;
+  --color-charcoal: #161A22;
+  --color-steel: #232A36;
+  --color-steel-hover: #2E3747;
+  --color-silver: #C6CDD8;
+  --color-silver-bright: #F1F3F6;
+  --color-titanium: #8E97A8;
+  --color-gold: #C8A86B;
+  --color-gold-light: #DEC28A;
+}
+
+:root {
+  --brand-accent: #C8A86B;
+  --brand-accent-hover: #DEC28A;
+  /* Intensidade fixa da imagem de fundo do app (ajuste apenas aqui: 0.06 a 0.10 recomendado) */
+  --app-bg-opacity: 0.08;
+  color-scheme: dark;
+}
+
+@layer base {
+  html, body {
+    background-color: #0A0C10;
+    color: #F1F3F6;
+    font-family: "Manrope", system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: 0.005em;
+  }
+
+  button, a, select, input, textarea {
+    outline-color: var(--brand-accent);
+  }
+
+  button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--brand-accent) 75%, transparent);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Unified Dark Corporate Technology Premium surfaces */
+.corp-panel {
+  background-color: #11141B;
+  border: 1px solid #232A36;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.025) inset, 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+
+.corp-surface {
+  background-color: #161A22;
+  border: 1px solid #232A36;
+}
+
+.corp-app-bg-layer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: none;
+  object-fit: cover;
+  object-position: center;
+  opacity: var(--app-bg-opacity, 0.08);
+}
+
+.corp-view-enter {
+  animation: corpFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes corpFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .corp-view-enter {
+    animation: none;
+  }
+}
+
+/* Sleek metallic scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0A0C10;
+}
+::-webkit-scrollbar-thumb {
+  background: #28303E;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #C8A86B;
+}
+
+/* Print layout for QR labels */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .label-sheet {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 8px !important;
+    padding: 0 !important;
+  }
+  .label-card {
+    border: 1px solid #111827 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

@@ -1,0 +1,1016 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPlatformAdmin() {
+      return isVerified() && request.auth.token.email == 'almoxums@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptStrList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || data[field][0] is string)
+      );
+    }
+
+    function isOptFloorList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || (data[field][0] is map && data[field][0].keys().hasAll(['id', 'name'])))
+      );
+    }
+
+    function isCompanyOwner(companyId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.ownerUid == request.auth.uid;
+    }
+
+    function memberPath(companyId, uid) {
+      return /databases/$(database)/documents/companies/$(companyId)/members/$(uid);
+    }
+
+    function isApprovedMember(companyId) {
+      return isPlatformAdmin() || (
+        isVerified() &&
+        exists(memberPath(companyId, request.auth.uid)) &&
+        get(memberPath(companyId, request.auth.uid)).data.status == 'approved'
+      );
+    }
+
+    function memberData(companyId) {
+      return get(memberPath(companyId, request.auth.uid)).data;
+    }
+
+    function roleToLevel(r) {
+      return r == 'nivel_1' ? 1
+        : r == 'nivel_2' ? 2
+        : r == 'nivel_3' ? 3
+        : r == 'nivel_4' ? 4
+        : r == 'nivel_5' ? 5
+        : 6;
+    }
+
+    function isConsistentMemberLevel(data) {
+      return !('accessLevel' in data) || data.accessLevel == roleToLevel(data.role);
+    }
+
+    function dataEffectiveLevel(data) {
+      return ('accessLevel' in data && data.accessLevel is number && data.accessLevel >= 1 && data.accessLevel <= 6)
+        ? data.accessLevel
+        : roleToLevel(data.get('role', 'nivel_6'));
+    }
+
+    function levelRoleId(lvl) {
+      return lvl == 1 ? 'nivel_1'
+        : lvl == 2 ? 'nivel_2'
+        : lvl == 3 ? 'nivel_3'
+        : lvl == 4 ? 'nivel_4'
+        : lvl == 5 ? 'nivel_5'
+        : 'nivel_6';
+    }
+
+    function memberLevel(companyId) {
+      return isCompanyOwner(companyId)
+        ? (
+          exists(memberPath(companyId, request.auth.uid)) && memberData(companyId).get('status', 'approved') == 'approved'
+            ? dataEffectiveLevel(memberData(companyId))
+            : 1
+        )
+        : isPlatformAdmin() ? 1
+        : !isApprovedMember(companyId) ? 99
+        : dataEffectiveLevel(memberData(companyId));
+    }
+
+    function isLevel1Role(r) {
+      return r == 'nivel_1';
+    }
+
+    function isLevel2Role(r) {
+      return r == 'nivel_2';
+    }
+
+    function isLevel3To6Role(r) {
+      return r in ['nivel_3', 'nivel_4', 'nivel_5', 'nivel_6'];
+    }
+
+    function isLevel1(companyId) {
+      return isCompanyOwner(companyId)
+        ? memberLevel(companyId) == 1
+        : (
+          isPlatformAdmin() || (
+            isApprovedMember(companyId) && memberLevel(companyId) == 1
+          )
+        );
+    }
+
+    function isCompanyAdmin(companyId) {
+      return isLevel1(companyId) || (
+        isApprovedMember(companyId) && memberLevel(companyId) == 2
+      );
+    }
+
+    function roleDocExists(companyId, roleId) {
+      return exists(/databases/$(database)/documents/companies/$(companyId)/roles/$(roleId));
+    }
+
+    function roleDocPerm(companyId, roleId, permKey, fallback) {
+      return get(/databases/$(database)/documents/companies/$(companyId)/roles/$(roleId)).data.get('permissions', {}).get(permKey, fallback) == true;
+    }
+
+    function defaultPermForLevel(lvl, permKey) {
+      return (lvl == 2 && permKey != 'canManageLevel2')
+        || (lvl == 3 && permKey in [
+          'canViewMap', 'canEditMap', 'canViewMaterials', 'canManageMaterials',
+          'canMoveStock', 'canDirectWithdraw', 'canViewLowStock', 'canViewHistory',
+          'canViewReports', 'canExportReports', 'canUseGoogleDrive', 'canCreateRequisition', 'canViewOwnRequisitions',
+          'canViewAllRequisitions', 'canApproveRequisition', 'canChangeRequisitionStatus',
+          'canCancelRequisition', 'canViewWriteOff', 'canManageWriteOff', 'canUseOnbox',
+          'canManageOnbox', 'canViewOnboxPeriods', 'canViewQRCodes', 'canUseAI'
+        ])
+        || (lvl == 4 && permKey in [
+          'canViewMap', 'canViewMaterials', 'canDirectWithdraw', 'canViewHistory',
+          'canViewReports', 'canCreateRequisition', 'canViewOwnRequisitions',
+          'canViewAllRequisitions', 'canCancelRequisition', 'canViewWriteOff', 'canManageWriteOff'
+        ])
+        || (lvl == 5 && permKey in [
+          'canViewMaterials', 'canCreateRequisition', 'canViewOwnRequisitions', 'canCancelRequisition'
+        ])
+        || (lvl == 6 && permKey in [
+          'canViewMaterials', 'canViewReports', 'canCreateRequisition', 'canViewOwnRequisitions', 'canCancelRequisition'
+        ]);
+    }
+
+    function memberHasPerm(companyId, permKey) {
+      return isLevel1(companyId) || (
+        isApprovedMember(companyId) && (
+          (roleDocExists(companyId, levelRoleId(memberLevel(companyId))) && roleDocPerm(companyId, levelRoleId(memberLevel(companyId)), permKey, defaultPermForLevel(memberLevel(companyId), permKey))) ||
+          (!roleDocExists(companyId, levelRoleId(memberLevel(companyId))) && defaultPermForLevel(memberLevel(companyId), permKey))
+        )
+      );
+    }
+
+    function canManageLevel2Users(companyId) {
+      return isLevel1(companyId) || (isCompanyAdmin(companyId) && memberHasPerm(companyId, 'canManageLevel2'));
+    }
+
+    function canManageUsersRule(companyId) {
+      return isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canManageUsers');
+    }
+
+    function isWarehouseStaff(companyId) {
+      return isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canMoveStock') || memberHasPerm(companyId, 'canDirectWithdraw');
+    }
+
+    // Levels 1 and 2 always have full material management; Level 3 follows canManageMaterials (default true);
+    // Levels 4, 5 and 6 can never create, edit or delete catalog materials.
+    function canCreateEditMaterials(companyId) {
+      return isCompanyAdmin(companyId) || (
+        isApprovedMember(companyId) &&
+        memberLevel(companyId) == 3 &&
+        memberHasPerm(companyId, 'canManageMaterials')
+      );
+    }
+
+    function isAlmoxarifeOrAdmin(companyId) {
+      return canCreateEditMaterials(companyId);
+    }
+
+    function canWriteOff(companyId) {
+      return isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canManageWriteOff');
+    }
+
+    function canManageInerteItems(companyId) {
+      return isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canManageInerte');
+    }
+
+    function canManageOnboxItems(companyId) {
+      return isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canManageOnbox');
+    }
+
+    function canReadAllRequisitions(companyId) {
+      return isCompanyAdmin(companyId)
+        || memberHasPerm(companyId, 'canViewAllRequisitions')
+        || memberHasPerm(companyId, 'canViewWriteOff')
+        || memberHasPerm(companyId, 'canManageWriteOff')
+        || memberHasPerm(companyId, 'canManageInerte')
+        || memberHasPerm(companyId, 'canViewReports')
+        || memberHasPerm(companyId, 'canUseAI');
+    }
+
+    function canReadAllOnbox(companyId) {
+      return isCompanyAdmin(companyId)
+        || memberHasPerm(companyId, 'canManageOnbox')
+        || memberHasPerm(companyId, 'canViewOnboxPeriods')
+        || memberHasPerm(companyId, 'canViewReports');
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserDirectory(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'companyIds', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'activeCompanyId', 'companyIds', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && isStr(data.displayName, 1, 120)
+        && isStr(data.email, 3, 180)
+        && isOptStr(data, 'activeCompanyId', 128)
+        && data.companyIds is list
+        && data.companyIds.size() <= 10
+        && (data.companyIds.size() == 0 || data.companyIds[0] is string)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInviteLookup(data, inviteCode) {
+      return data.keys().hasAll(['inviteCode', 'companyId', 'companyName', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['inviteCode', 'companyId', 'companyName', 'ownerUid', 'createdAt'])
+        && data.inviteCode == inviteCode
+        && isStr(data.inviteCode, 4, 24)
+        && data.inviteCode.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.companyId)
+        && isStr(data.companyName, 2, 120)
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCompany(data, companyId) {
+      return data.keys().hasAll(['id', 'name', 'inviteCode', 'plan', 'maxUsers', 'maxMaterials', 'primaryColor', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'cnpj', 'inviteCode', 'plan', 'maxUsers', 'maxMaterials', 'primaryColor', 'logoUrl', 'backgroundUrl', 'alertEmail', 'ownerUid', 'aislePrefix', 'mapWidth', 'mapHeight', 'mapFloors', 'createdAt', 'updatedAt'])
+        && data.id == companyId
+        && isValidId(data.id)
+        && isStr(data.name, 2, 120)
+        && isOptStr(data, 'cnpj', 32)
+        && isStr(data.inviteCode, 4, 24)
+        && data.inviteCode.matches('^[A-Z0-9\\-]+$')
+        && data.plan in ['Starter', 'Pro', 'Enterprise']
+        && data.maxUsers is number && data.maxUsers >= 1 && data.maxUsers <= 10000
+        && data.maxMaterials is number && data.maxMaterials >= 1 && data.maxMaterials <= 500000
+        && isStr(data.primaryColor, 4, 24)
+        && isOptStr(data, 'logoUrl', 200000)
+        && isOptStr(data, 'backgroundUrl', 260000)
+        && isOptStr(data, 'alertEmail', 180)
+        && isOptStr(data, 'aislePrefix', 24)
+        && (!('mapWidth' in data) || (data.mapWidth is number && data.mapWidth >= 600 && data.mapWidth <= 6000))
+        && (!('mapHeight' in data) || (data.mapHeight is number && data.mapHeight >= 400 && data.mapHeight <= 4000))
+        && isOptFloorList(data, 'mapFloors', 30)
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, companyId, uid) {
+      return data.keys().hasAll(['uid', 'companyId', 'displayName', 'email', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'companyId', 'displayName', 'email', 'role', 'status', 'jobTitle', 'department', 'photoUrl', 'phone', 'lastLevel1AuthId', 'accessLevel', 'allowedCategories', 'allowedScreens', 'createdAt', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.companyId == companyId
+        && isStr(data.displayName, 1, 120)
+        && isStr(data.email, 3, 180)
+        && isStr(data.role, 2, 64)
+        && data.status in ['pending', 'approved', 'suspended']
+        && isOptStr(data, 'jobTitle', 100)
+        && isOptStr(data, 'department', 80)
+        && isOptStr(data, 'photoUrl', 200000)
+        && isOptStr(data, 'phone', 40)
+        && isOptStr(data, 'lastLevel1AuthId', 128)
+        && (!('accessLevel' in data) || (data.accessLevel is number && data.accessLevel >= 1 && data.accessLevel <= 6))
+        && isOptStrList(data, 'allowedCategories', 50)
+        && isOptStrList(data, 'allowedScreens', 30)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomRole(data, roleId) {
+      return data.keys().hasAll(['id', 'name', 'permissions', 'isSystem', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'description', 'permissions', 'allowedCategories', 'isSystem', 'updatedAt'])
+        && data.id == roleId
+        && isValidId(data.id)
+        && isStr(data.name, 2, 64)
+        && isOptStr(data, 'description', 240)
+        && data.permissions is map
+        && isOptStrList(data, 'allowedCategories', 50)
+        && data.isSystem is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMapElement(data, companyId, elementId) {
+      return data.keys().hasAll(['id', 'companyId', 'type', 'label', 'x', 'y', 'width', 'height', 'color', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'type', 'label', 'code', 'floorId', 'x', 'y', 'width', 'height', 'color', 'aisleName', 'shelvesCount', 'positionsCount', 'updatedAt'])
+        && data.id == elementId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && data.type in ['aisle', 'rack', 'shelf', 'position', 'receiving', 'shipping', 'storage', 'obstacle', 'wall', 'entrance']
+        && isStr(data.label, 1, 80)
+        && isOptStr(data, 'code', 32)
+        && isOptStr(data, 'floorId', 64)
+        && isOptStr(data, 'aisleName', 48)
+        && isStr(data.color, 4, 24)
+        && data.x is number && data.x >= 0 && data.x <= 6000
+        && data.y is number && data.y >= 0 && data.y <= 4000
+        && data.width is number && data.width >= 8 && data.width <= 6000
+        && data.height is number && data.height >= 8 && data.height <= 4000
+        && (!('shelvesCount' in data) || (data.shelvesCount is number && data.shelvesCount >= 0 && data.shelvesCount <= 200))
+        && (!('positionsCount' in data) || (data.positionsCount is number && data.positionsCount >= 0 && data.positionsCount <= 2000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaterial(data, companyId, materialId) {
+      return data.keys().hasAll(['id', 'companyId', 'name', 'code', 'normalizedCode', 'category', 'unit', 'allowDecimal', 'quantity', 'minQuantity', 'qrCodeValue', 'responsibleName', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'name', 'code', 'normalizedCode', 'description', 'category', 'unit', 'allowDecimal', 'quantity', 'minQuantity', 'aisle', 'rack', 'shelf', 'position', 'mapElementId', 'qrCodeValue', 'responsibleName', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.id == materialId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && isStr(data.name, 1, 140)
+        && isStr(data.code, 1, 48)
+        && isStr(data.normalizedCode, 1, 48)
+        && isOptStr(data, 'description', 500)
+        && isStr(data.category, 1, 80)
+        && isStr(data.unit, 1, 32)
+        && data.allowDecimal is bool
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 100000000
+        && data.minQuantity is number && data.minQuantity >= 0 && data.minQuantity <= 100000000
+        && isOptStr(data, 'aisle', 48)
+        && isOptStr(data, 'rack', 48)
+        && isOptStr(data, 'shelf', 48)
+        && isOptStr(data, 'position', 48)
+        && isOptStr(data, 'mapElementId', 128)
+        && isStr(data.qrCodeValue, 4, 160)
+        && isStr(data.responsibleName, 1, 120)
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMaterialCodeIndex(data, normalizedCode) {
+      return data.keys().hasAll(['materialId', 'code', 'createdAt'])
+        && data.keys().hasOnly(['materialId', 'code', 'createdAt'])
+        && isStr(normalizedCode, 1, 48)
+        && normalizedCode.matches('^[A-Z0-9_\\-]+$')
+        && isValidId(data.materialId)
+        && isStr(data.code, 1, 48)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMovement(data, companyId, movementId) {
+      return data.keys().hasAll(['id', 'companyId', 'materialId', 'materialName', 'materialCode', 'unit', 'type', 'quantity', 'previousBalance', 'newBalance', 'reason', 'responsibleName', 'responsibleUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'materialId', 'materialName', 'materialCode', 'unit', 'type', 'quantity', 'previousBalance', 'newBalance', 'reason', 'responsibleName', 'responsibleUid', 'previousLocation', 'newLocation', 'requisitionId', 'requisitionNumber', 'notes', 'createdAt'])
+        && data.id == movementId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && isValidId(data.materialId)
+        && isStr(data.materialName, 1, 140)
+        && isStr(data.materialCode, 1, 48)
+        && isStr(data.unit, 1, 32)
+        && data.type in ['entrada', 'saida', 'transferencia', 'ajuste']
+        && data.quantity is number && data.quantity >= 0 && data.quantity <= 100000000
+        && data.previousBalance is number && data.previousBalance >= 0
+        && data.newBalance is number && data.newBalance >= 0
+        && isStr(data.reason, 1, 80)
+        && isStr(data.responsibleName, 1, 120)
+        && data.responsibleUid == request.auth.uid
+        && isOptStr(data, 'previousLocation', 160)
+        && isOptStr(data, 'newLocation', 160)
+        && isOptStr(data, 'requisitionId', 128)
+        && isOptStr(data, 'requisitionNumber', 48)
+        && isOptStr(data, 'notes', 400)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMovementBalance(data) {
+      return (
+        (data.type == 'entrada'
+          && data.newBalance >= data.previousBalance
+          && (data.newBalance - data.previousBalance) >= data.quantity - 0.001
+          && (data.newBalance - data.previousBalance) <= data.quantity + 0.001) ||
+        (data.type == 'saida'
+          && data.newBalance <= data.previousBalance
+          && (data.previousBalance - data.newBalance) >= data.quantity - 0.001
+          && (data.previousBalance - data.newBalance) <= data.quantity + 0.001) ||
+        (data.type == 'transferencia'
+          && data.quantity == 0
+          && data.newBalance == data.previousBalance) ||
+        (data.type == 'ajuste'
+          && data.newBalance >= data.quantity - 0.001
+          && data.newBalance <= data.quantity + 0.001)
+      );
+    }
+
+    function isValidRequisition(data, companyId, requisitionId) {
+      return data.keys().hasAll(['id', 'companyId', 'number', 'materialId', 'materialName', 'materialCode', 'unit', 'quantity', 'usageLocation', 'requesterUid', 'requesterName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'number', 'materialId', 'materialName', 'materialCode', 'unit', 'quantity', 'usageLocation', 'notes', 'requesterUid', 'requesterName', 'status', 'statusNote', 'linkedMovementId', 'handledByUid', 'handledByName', 'isNewMaterial', 'writeOffStatus', 'writeOffAt', 'writeOffByUid', 'writeOffByName', 'writeOffNote', 'createdAt', 'updatedAt'])
+        && data.id == requisitionId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && isStr(data.number, 4, 48)
+        && (!('isNewMaterial' in data) || data.isNewMaterial is bool)
+        && (
+          (('isNewMaterial' in data) && data.isNewMaterial == true && isOptStr(data, 'materialId', 128) && isOptStr(data, 'materialCode', 48)) ||
+          ((!('isNewMaterial' in data) || data.isNewMaterial == false) && isValidId(data.materialId) && isStr(data.materialCode, 1, 48))
+        )
+        && isStr(data.materialName, 1, 140)
+        && isStr(data.unit, 1, 32)
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 100000000
+        && isStr(data.usageLocation, 2, 240)
+        && isOptStr(data, 'notes', 500)
+        && isValidId(data.requesterUid)
+        && isStr(data.requesterName, 1, 120)
+        && data.status in ['Pendente', 'Em análise', 'Aprovada', 'Separando material', 'Atendida', 'Recusada', 'Cancelada']
+        && isOptStr(data, 'statusNote', 300)
+        && isOptStr(data, 'linkedMovementId', 128)
+        && isOptStr(data, 'handledByUid', 128)
+        && isOptStr(data, 'handledByName', 120)
+        && (!('writeOffStatus' in data) || data.writeOffStatus in ['pendente', 'realizada'])
+        && (!('writeOffAt' in data) || data.writeOffAt is timestamp)
+        && isOptStr(data, 'writeOffByUid', 128)
+        && isOptStr(data, 'writeOffByName', 120)
+        && isOptStr(data, 'writeOffNote', 300)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnboxRequest(data, companyId, requestId) {
+      return data.keys().hasAll(['id', 'companyId', 'number', 'materialId', 'materialName', 'materialCode', 'unit', 'quantity', 'usageLocation', 'requesterUid', 'requesterName', 'status', 'periodKey', 'periodStart', 'periodEnd', 'periodLabel', 'periodShortLabel', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'number', 'materialId', 'materialName', 'materialCode', 'isNewMaterial', 'unit', 'quantity', 'usageLocation', 'notes', 'requesterUid', 'requesterName', 'status', 'statusNote', 'handledByUid', 'handledByName', 'periodKey', 'periodStart', 'periodEnd', 'periodLabel', 'periodShortLabel', 'deferredAfterCutoff', 'createdAt', 'updatedAt'])
+        && data.id == requestId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && isStr(data.number, 4, 48)
+        && (!('isNewMaterial' in data) || data.isNewMaterial is bool)
+        && (
+          (('isNewMaterial' in data) && data.isNewMaterial == true && isOptStr(data, 'materialId', 128) && isOptStr(data, 'materialCode', 48)) ||
+          ((!('isNewMaterial' in data) || data.isNewMaterial == false) && isValidId(data.materialId) && isStr(data.materialCode, 1, 48))
+        )
+        && isStr(data.materialName, 1, 140)
+        && isStr(data.unit, 1, 32)
+        && data.quantity is number && data.quantity > 0 && data.quantity <= 100000000
+        && isStr(data.usageLocation, 2, 240)
+        && isOptStr(data, 'notes', 500)
+        && isValidId(data.requesterUid)
+        && isStr(data.requesterName, 1, 120)
+        && data.status in ['Pendente', 'Em análise', 'Aprovada', 'Separando material', 'Atendida', 'Recusada', 'Cancelada']
+        && isOptStr(data, 'statusNote', 300)
+        && isOptStr(data, 'handledByUid', 128)
+        && isOptStr(data, 'handledByName', 120)
+        && isStr(data.periodKey, 10, 32)
+        && isStr(data.periodStart, 8, 16)
+        && isStr(data.periodEnd, 8, 16)
+        && isStr(data.periodLabel, 10, 160)
+        && isStr(data.periodShortLabel, 8, 40)
+        && (!('deferredAfterCutoff' in data) || data.deferredAfterCutoff is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlert(data, companyId, alertId) {
+      return data.keys().hasAll(['id', 'companyId', 'materialId', 'materialName', 'materialCode', 'currentQuantity', 'minQuantity', 'criticality', 'acknowledged', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'materialId', 'materialName', 'materialCode', 'unit', 'currentQuantity', 'minQuantity', 'location', 'criticality', 'acknowledged', 'updatedAt'])
+        && data.id == alertId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && isValidId(data.materialId)
+        && isStr(data.materialName, 1, 140)
+        && isStr(data.materialCode, 1, 48)
+        && isOptStr(data, 'unit', 32)
+        && data.currentQuantity is number && data.currentQuantity >= 0
+        && data.minQuantity is number && data.minQuantity >= 0
+        && isOptStr(data, 'location', 160)
+        && data.criticality in ['Zerado', 'Crítico', 'Baixo']
+        && data.acknowledged is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, companyId, logId) {
+      return data.keys().hasAll(['id', 'companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'actorUid', 'actorName', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && data.actorUid == request.auth.uid
+        && isStr(data.actorName, 1, 120)
+        && isStr(data.action, 1, 80)
+        && isStr(data.entityType, 1, 48)
+        && isStr(data.entityId, 1, 128)
+        && isStr(data.summary, 1, 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidLevelChangeLog(data, companyId, logId) {
+      return data.keys().hasAll(['id', 'companyId', 'changedByUid', 'changedByName', 'targetUid', 'targetName', 'previousLevel', 'newLevel', 'createdAt'])
+        && data.keys().hasOnly(['id', 'companyId', 'changedByUid', 'changedByName', 'targetUid', 'targetName', 'previousLevel', 'newLevel', 'createdAt'])
+        && data.id == logId
+        && isValidId(data.id)
+        && data.companyId == companyId
+        && data.changedByUid == request.auth.uid
+        && isStr(data.changedByName, 1, 120)
+        && isValidId(data.targetUid)
+        && isStr(data.targetName, 1, 120)
+        && data.previousLevel is number && data.previousLevel >= 1 && data.previousLevel <= 6
+        && data.newLevel is number && data.newLevel >= 1 && data.newLevel <= 6
+        && data.previousLevel != data.newLevel
+        && (data.targetUid != request.auth.uid || isLevel1(companyId))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPresence(data, companyId, uid) {
+      return data.keys().hasAll(['uid', 'companyId', 'lastSeenAt'])
+        && data.keys().hasOnly(['uid', 'companyId', 'lastSeenAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.companyId == companyId
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidTutorialState(data, companyId, uid) {
+      return data.keys().hasAll(['uid', 'companyId', 'completedLevels', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'companyId', 'completedLevels', 'lastKnownLevel', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.companyId == companyId
+        && data.completedLevels is list
+        && data.completedLevels.size() <= 10
+        && (data.completedLevels.size() == 0 || data.completedLevels[0] is number)
+        && (!('lastKnownLevel' in data) || (data.lastKnownLevel is number && data.lastKnownLevel >= 1 && data.lastKnownLevel <= 6))
+        && data.updatedAt is timestamp;
+    }
+
+    // ---- Private User Membership Directory ----
+    match /userDirectory/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create: if isValidId(uid) && isVerified() && request.auth.uid == uid
+        && isValidUserDirectory(incoming(), uid)
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isVerified() && request.auth.uid == uid
+        && isValidUserDirectory(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'activeCompanyId', 'companyIds', 'updatedAt']);
+      allow delete: if isPlatformAdmin();
+    }
+
+    // ---- Public Invite Code Pointer (non-PII) ----
+    match /inviteCodes/{inviteCode} {
+      allow get: if isSignedIn() && inviteCode.size() >= 4 && inviteCode.size() <= 24;
+      allow list: if isPlatformAdmin();
+      allow create: if isVerified()
+        && isValidInviteLookup(incoming(), inviteCode)
+        && exists(/databases/$(database)/documents/companies/$(incoming().companyId))
+        && incoming().ownerUid == get(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerUid
+        && (isCompanyOwner(incoming().companyId) || isCompanyAdmin(incoming().companyId) || memberHasPerm(incoming().companyId, 'canManageBrandInvite'))
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isPlatformAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/companies/$(existing().companyId)) &&
+        (isCompanyOwner(existing().companyId) || isCompanyAdmin(existing().companyId) || memberHasPerm(existing().companyId, 'canManageBrandInvite'))
+      );
+    }
+
+    // ---- Multi-tenant Company Workspace ----
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && (isApprovedMember(companyId) || isPlatformAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isPlatformAdmin();
+      allow create: if isValidId(companyId) && isVerified()
+        && isValidCompany(incoming(), companyId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId) && isVerified()
+        && isValidCompany(incoming(), companyId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (!isCompanyOwner(companyId) && isPlatformAdmin()) ||
+          (isLevel1(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cnpj', 'inviteCode', 'primaryColor', 'logoUrl', 'backgroundUrl', 'alertEmail', 'aislePrefix', 'mapWidth', 'mapHeight', 'mapFloors', 'updatedAt'])) ||
+          (isCompanyAdmin(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['inviteCode', 'logoUrl', 'backgroundUrl', 'updatedAt'])) ||
+          (memberHasPerm(companyId, 'canManageSettings') && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cnpj', 'primaryColor', 'alertEmail', 'aislePrefix', 'updatedAt'])) ||
+          (memberHasPerm(companyId, 'canManageBrandInvite') && incoming().diff(existing()).affectedKeys().hasOnly(['inviteCode', 'logoUrl', 'updatedAt'])) ||
+          (memberHasPerm(companyId, 'canEditMap') && incoming().diff(existing()).affectedKeys().hasOnly(['mapWidth', 'mapHeight', 'mapFloors', 'updatedAt']))
+        );
+      allow delete: if isPlatformAdmin();
+
+      // Members subcollection (strict Nível 1–6 hierarchy, role/accessLevel consistency enforced)
+      match /members/{uid} {
+        allow get: if isValidId(companyId) && isValidId(uid) && isSignedIn() && (
+          request.auth.uid == uid || isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canManageUsers')
+        );
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canManageUsers');
+        allow create: if isValidId(companyId) && isValidId(uid) && isVerified()
+          && isValidMember(incoming(), companyId, uid)
+          && isConsistentMemberLevel(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (uid == request.auth.uid && isCompanyOwner(companyId) && incoming().role == 'nivel_1' && incoming().status == 'approved') ||
+            (uid == request.auth.uid && incoming().role == 'nivel_6' && incoming().status == 'pending' && exists(/databases/$(database)/documents/companies/$(companyId))) ||
+            // Direct creation of additional Level 1 members is blocked; create as Level 2–6 then promote by a Level 1 user.
+            (isLevel1(companyId) && !isLevel1Role(incoming().role)) ||
+            (canManageLevel2Users(companyId) && isLevel2Role(incoming().role)) ||
+            (canManageUsersRule(companyId) && isLevel3To6Role(incoming().role))
+          );
+        allow update: if isValidId(companyId) && isValidId(uid) && isVerified()
+          && incoming().updatedAt == request.time
+          && (
+            // Self-profile update (role/accessLevel/status unchanged) OR Level 1 self-demotion (Level 1 -> Level 2..6, status unchanged)
+            (
+              uid == request.auth.uid &&
+              incoming().get('uid', uid) == existing().get('uid', uid) &&
+              incoming().get('companyId', companyId) == existing().get('companyId', companyId) &&
+              incoming().get('role', '') == existing().get('role', '') &&
+              incoming().get('accessLevel', roleToLevel(existing().get('role', 'nivel_6'))) == existing().get('accessLevel', roleToLevel(existing().get('role', 'nivel_6'))) &&
+              incoming().get('status', 'approved') == existing().get('status', 'approved') &&
+              (!incoming().diff(existing()).affectedKeys().hasAny(['displayName']) || isStr(incoming().displayName, 1, 120)) &&
+              (!incoming().diff(existing()).affectedKeys().hasAny(['email']) || isStr(incoming().email, 3, 180)) &&
+              (!incoming().diff(existing()).affectedKeys().hasAny(['jobTitle']) || isOptStr(incoming(), 'jobTitle', 100)) &&
+              (!incoming().diff(existing()).affectedKeys().hasAny(['department']) || isOptStr(incoming(), 'department', 80)) &&
+              (!incoming().diff(existing()).affectedKeys().hasAny(['photoUrl']) || isOptStr(incoming(), 'photoUrl', 200000)) &&
+              (!incoming().diff(existing()).affectedKeys().hasAny(['phone']) || isOptStr(incoming(), 'phone', 40)) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'jobTitle', 'department', 'photoUrl', 'phone', 'updatedAt'])
+            ) ||
+            (
+              uid == request.auth.uid &&
+              isLevel1(companyId) &&
+              (isLevel1Role(existing().role) || dataEffectiveLevel(existing()) == 1) &&
+              !isLevel1Role(incoming().role) &&
+              incoming().status == existing().status &&
+              isValidMember(incoming(), companyId, uid) &&
+              isConsistentMemberLevel(incoming()) &&
+              incoming().uid == existing().uid &&
+              incoming().companyId == existing().companyId &&
+              incoming().createdAt == existing().createdAt &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'accessLevel', 'status', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+            ) ||
+            (
+              uid != request.auth.uid
+              && isValidMember(incoming(), companyId, uid)
+              && isConsistentMemberLevel(incoming())
+              && incoming().uid == existing().uid
+              && incoming().companyId == existing().companyId
+              && incoming().createdAt == existing().createdAt
+              && (
+                // Promote another approved user -> Level 1 (Level 1 only; no security code required)
+                (
+                  isLevel1(companyId) &&
+                  !(isLevel1Role(existing().role) || dataEffectiveLevel(existing()) == 1) &&
+                  isLevel1Role(incoming().role) &&
+                  existing().status == 'approved' &&
+                  incoming().status == 'approved' &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'accessLevel', 'status', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+                ) ||
+                // Demote another Level 1 -> Level 2..6 (Level 1 only; NO owner exception, NO last-Level-1 lock, NO security code)
+                (
+                  isLevel1(companyId) &&
+                  (isLevel1Role(existing().role) || dataEffectiveLevel(existing()) == 1) &&
+                  !isLevel1Role(incoming().role) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'accessLevel', 'status', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+                ) ||
+                // Edit non-level fields of another Level 1 without changing role/status (prevents silent suspension bypass)
+                (
+                  isLevel1(companyId) &&
+                  (isLevel1Role(existing().role) || dataEffectiveLevel(existing()) == 1) &&
+                  isLevel1Role(incoming().role) &&
+                  incoming().status == existing().status &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+                ) ||
+                // Level 1 managing Levels 2..6 (neither existing nor incoming is Level 1)
+                (
+                  isLevel1(companyId) &&
+                  !(isLevel1Role(existing().role) || dataEffectiveLevel(existing()) == 1) &&
+                  !isLevel1Role(incoming().role) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'accessLevel', 'status', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+                ) ||
+                // Level 2 with explicit canManageLevel2 can manage Level 2..6 (never promote to or edit Level 1)
+                (
+                  canManageLevel2Users(companyId) &&
+                  !isLevel1Role(existing().role) &&
+                  dataEffectiveLevel(existing()) != 1 &&
+                  !isLevel1Role(incoming().role) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'accessLevel', 'status', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+                ) ||
+                // Level 2 (or canManageUsers) can manage ONLY Levels 3–6 and cannot promote to Level 1 or 2
+                (
+                  canManageUsersRule(companyId) &&
+                  isLevel3To6Role(existing().role) &&
+                  dataEffectiveLevel(existing()) >= 3 &&
+                  isLevel3To6Role(incoming().role) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'accessLevel', 'status', 'jobTitle', 'department', 'allowedCategories', 'allowedScreens', 'updatedAt'])
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(uid) && isVerified()
+          && uid != request.auth.uid
+          // Demote a Level 1 user before deleting so the level change is recorded in levelChangeLogs.
+          && !(isLevel1Role(existing().role) || dataEffectiveLevel(existing()) == 1)
+          && (
+            isLevel1(companyId) ||
+            (canManageLevel2Users(companyId) && !isLevel1Role(existing().role) && dataEffectiveLevel(existing()) != 1) ||
+            (canManageUsersRule(companyId) && isLevel3To6Role(existing().role) && dataEffectiveLevel(existing()) >= 3)
+          );
+      }
+
+      // Access Levels & Permissions Matrix subcollection (Nível 1 & Nível 2 only; Nível 1 locked)
+      match /roles/{roleId} {
+        allow get: if isValidId(companyId) && isValidId(roleId) && isApprovedMember(companyId);
+        allow list: if isApprovedMember(companyId);
+        allow create: if isValidId(companyId) && isValidId(roleId) && isVerified()
+          && isValidCustomRole(incoming(), roleId)
+          && incoming().updatedAt == request.time
+          && (
+            isLevel1(companyId) ||
+            (
+              isCompanyAdmin(companyId) &&
+              roleId != 'nivel_1' &&
+              incoming().permissions.get('canManageLevel2', false) == false
+            )
+          );
+        allow update: if isValidId(companyId) && isValidId(roleId) && isVerified()
+          && isValidCustomRole(incoming(), roleId)
+          && roleId != 'nivel_1'
+          && incoming().id == existing().id
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'permissions', 'allowedCategories', 'updatedAt'])
+          && (
+            isLevel1(companyId) ||
+            (
+              isCompanyAdmin(companyId) &&
+              incoming().permissions.get('canManageLevel2', false) == existing().permissions.get('canManageLevel2', false)
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(roleId) && isVerified() && isLevel1(companyId) && existing().isSystem == false;
+      }
+
+      // Warehouse Map Elements
+      match /mapElements/{elementId} {
+        allow get: if isValidId(companyId) && isValidId(elementId) && (isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewMap') || memberHasPerm(companyId, 'canManageMaterials') || memberHasPerm(companyId, 'canMoveStock'));
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewMap') || memberHasPerm(companyId, 'canManageMaterials') || memberHasPerm(companyId, 'canMoveStock');
+        allow create: if isValidId(companyId) && isValidId(elementId) && isVerified()
+          && isValidMapElement(incoming(), companyId, elementId)
+          && memberHasPerm(companyId, 'canEditMap')
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(elementId) && isVerified()
+          && isValidMapElement(incoming(), companyId, elementId)
+          && memberHasPerm(companyId, 'canEditMap')
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'label', 'code', 'floorId', 'x', 'y', 'width', 'height', 'color', 'aisleName', 'shelvesCount', 'positionsCount', 'updatedAt']);
+        allow delete: if isValidId(companyId) && isValidId(elementId) && isVerified() && memberHasPerm(companyId, 'canEditMap');
+      }
+
+      // Materials Catalog
+      match /materials/{materialId} {
+        allow get: if isValidId(companyId) && isValidId(materialId) && (isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewMaterials') || memberHasPerm(companyId, 'canCreateRequisition') || memberHasPerm(companyId, 'canViewQRCodes') || memberHasPerm(companyId, 'canUseOnbox') || memberHasPerm(companyId, 'canViewReports'));
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewMaterials') || memberHasPerm(companyId, 'canCreateRequisition') || memberHasPerm(companyId, 'canViewQRCodes') || memberHasPerm(companyId, 'canUseOnbox') || memberHasPerm(companyId, 'canViewReports');
+        allow create: if isValidId(companyId) && isValidId(materialId) && isVerified()
+          && isValidMaterial(incoming(), companyId, materialId)
+          && isAlmoxarifeOrAdmin(companyId)
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(materialId) && isVerified()
+          && isValidMaterial(incoming(), companyId, materialId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().createdByUid == existing().createdByUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().qrCodeValue == existing().qrCodeValue
+          && incoming().updatedAt == request.time
+          && (
+            (isAlmoxarifeOrAdmin(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'normalizedCode', 'description', 'category', 'unit', 'allowDecimal', 'quantity', 'minQuantity', 'aisle', 'rack', 'shelf', 'position', 'mapElementId', 'responsibleName', 'updatedAt'])) ||
+            (memberHasPerm(companyId, 'canMoveStock') && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'aisle', 'rack', 'shelf', 'position', 'mapElementId', 'updatedAt'])) ||
+            (isWarehouseStaff(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(materialId) && isVerified() && isCompanyAdmin(companyId);
+      }
+
+      // Material Code Uniqueness Index
+      match /materialCodes/{normalizedCode} {
+        allow get: if isValidId(companyId) && isAlmoxarifeOrAdmin(companyId);
+        allow list: if isAlmoxarifeOrAdmin(companyId);
+        allow create: if isValidId(companyId) && isVerified()
+          && isValidMaterialCodeIndex(incoming(), normalizedCode)
+          && isAlmoxarifeOrAdmin(companyId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(companyId) && isVerified() && isAlmoxarifeOrAdmin(companyId);
+      }
+
+      // Immutable Stock Movements Ledger
+      match /movements/{movementId} {
+        allow get: if isValidId(companyId) && isValidId(movementId) && (isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewHistory') || memberHasPerm(companyId, 'canViewReports') || memberHasPerm(companyId, 'canViewQRCodes') || memberHasPerm(companyId, 'canMoveStock') || memberHasPerm(companyId, 'canDirectWithdraw') || memberHasPerm(companyId, 'canUseAI'));
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewHistory') || memberHasPerm(companyId, 'canViewReports') || memberHasPerm(companyId, 'canViewQRCodes') || memberHasPerm(companyId, 'canMoveStock') || memberHasPerm(companyId, 'canDirectWithdraw') || memberHasPerm(companyId, 'canUseAI');
+        allow create: if isValidId(companyId) && isValidId(movementId) && isVerified()
+          && isValidMovement(incoming(), companyId, movementId)
+          && isValidMovementBalance(incoming())
+          && (
+            (incoming().type == 'saida' && (memberHasPerm(companyId, 'canDirectWithdraw') || memberHasPerm(companyId, 'canMoveStock'))) ||
+            (incoming().type == 'entrada' && (memberHasPerm(companyId, 'canMoveStock') || canCreateEditMaterials(companyId))) ||
+            (incoming().type in ['transferencia', 'ajuste'] && memberHasPerm(companyId, 'canMoveStock'))
+          )
+          && existsAfter(/databases/$(database)/documents/companies/$(companyId)/materials/$(incoming().materialId))
+          && (
+            incoming().type == 'transferencia' ||
+            getAfter(/databases/$(database)/documents/companies/$(companyId)/materials/$(incoming().materialId)).data.quantity == incoming().newBalance
+          )
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Material Requisitions
+      match /requisitions/{requisitionId} {
+        allow get: if isValidId(companyId) && isValidId(requisitionId) && (
+          canReadAllRequisitions(companyId) || (isApprovedMember(companyId) && existing().requesterUid == request.auth.uid)
+        );
+        allow list: if canReadAllRequisitions(companyId) || (isApprovedMember(companyId) && resource.data.requesterUid == request.auth.uid);
+        allow create: if isValidId(companyId) && isValidId(requisitionId) && isVerified()
+          && isValidRequisition(incoming(), companyId, requisitionId)
+          && memberHasPerm(companyId, 'canCreateRequisition')
+          && incoming().requesterUid == request.auth.uid
+          && incoming().status == 'Pendente'
+          && (!('writeOffStatus' in incoming()) || incoming().writeOffStatus == 'pendente')
+          && (!('linkedMovementId' in incoming()) || incoming().linkedMovementId == '')
+          && (
+            (('isNewMaterial' in incoming()) && incoming().isNewMaterial == true) ||
+            exists(/databases/$(database)/documents/companies/$(companyId)/materials/$(incoming().materialId))
+          )
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(requisitionId) && isVerified()
+          && isValidRequisition(incoming(), companyId, requisitionId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().number == existing().number
+          && incoming().requesterUid == existing().requesterUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isCompanyAdmin(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['materialId', 'materialName', 'materialCode', 'isNewMaterial', 'unit', 'quantity', 'usageLocation', 'notes', 'status', 'statusNote', 'linkedMovementId', 'handledByUid', 'handledByName', 'writeOffStatus', 'writeOffAt', 'writeOffByUid', 'writeOffByName', 'writeOffNote', 'updatedAt'])) ||
+            (
+              (memberHasPerm(companyId, 'canApproveRequisition') || memberHasPerm(companyId, 'canChangeRequisitionStatus'))
+              && !(existing().status in ['Atendida', 'Recusada', 'Cancelada'])
+              && incoming().materialId == existing().materialId
+              && (
+                incoming().status != 'Atendida' ||
+                existing().get('isNewMaterial', false) == true ||
+                (
+                  'linkedMovementId' in incoming() &&
+                  incoming().linkedMovementId is string &&
+                  incoming().linkedMovementId.size() > 0 &&
+                  existsAfter(/databases/$(database)/documents/companies/$(companyId)/movements/$(incoming().linkedMovementId))
+                )
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'linkedMovementId', 'handledByUid', 'handledByName', 'updatedAt'])
+            ) ||
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['writeOffStatus', 'writeOffAt', 'writeOffByUid', 'writeOffByName', 'writeOffNote', 'updatedAt'])
+              && incoming().materialId == existing().materialId
+              && (
+                (existing().get('writeOffStatus', 'pendente') != 'realizada' && request.time > existing().createdAt + duration.value(5, 'd') && canManageInerteItems(companyId)) ||
+                (existing().get('writeOffStatus', 'pendente') == 'realizada' && canManageInerteItems(companyId)) ||
+                (existing().get('writeOffStatus', 'pendente') != 'realizada' && request.time <= existing().createdAt + duration.value(5, 'd') && canWriteOff(companyId))
+              )
+            ) ||
+            (existing().requesterUid == request.auth.uid && existing().status == 'Pendente' && incoming().status == 'Cancelada' && memberHasPerm(companyId, 'canCancelRequisition') && incoming().materialId == existing().materialId && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'updatedAt']))
+          );
+        allow delete: if isVerified() && isCompanyAdmin(companyId);
+      }
+
+      // ONBOX Purchase Requests (grouped Tuesday -> Monday)
+      match /onboxRequests/{requestId} {
+        allow get: if isValidId(companyId) && isValidId(requestId) && (
+          canReadAllOnbox(companyId) || (isApprovedMember(companyId) && existing().requesterUid == request.auth.uid)
+        );
+        allow list: if canReadAllOnbox(companyId) || (isApprovedMember(companyId) && resource.data.requesterUid == request.auth.uid);
+        allow create: if isValidId(companyId) && isValidId(requestId) && isVerified()
+          && isValidOnboxRequest(incoming(), companyId, requestId)
+          && (memberHasPerm(companyId, 'canUseOnbox') || canManageOnboxItems(companyId))
+          && incoming().requesterUid == request.auth.uid
+          && incoming().status == 'Pendente'
+          && (
+            (('isNewMaterial' in incoming()) && incoming().isNewMaterial == true) ||
+            exists(/databases/$(database)/documents/companies/$(companyId)/materials/$(incoming().materialId))
+          )
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(requestId) && isVerified()
+          && isValidOnboxRequest(incoming(), companyId, requestId)
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().number == existing().number
+          && incoming().requesterUid == existing().requesterUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isCompanyAdmin(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['materialId', 'materialName', 'materialCode', 'isNewMaterial', 'unit', 'quantity', 'usageLocation', 'notes', 'status', 'statusNote', 'handledByUid', 'handledByName', 'updatedAt'])) ||
+            (canManageOnboxItems(companyId) && !(existing().status in ['Atendida', 'Recusada', 'Cancelada']) && incoming().materialId == existing().materialId && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'handledByUid', 'handledByName', 'updatedAt'])) ||
+            (existing().requesterUid == request.auth.uid && existing().status == 'Pendente' && incoming().status == 'Cancelada' && memberHasPerm(companyId, 'canCancelRequisition') && incoming().materialId == existing().materialId && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusNote', 'updatedAt']))
+          );
+        allow delete: if isVerified() && isCompanyAdmin(companyId);
+      }
+
+      // Low Stock Alerts
+      match /alerts/{alertId} {
+        allow get: if isValidId(companyId) && isValidId(alertId) && (isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewLowStock') || memberHasPerm(companyId, 'canViewReports') || memberHasPerm(companyId, 'canMoveStock') || memberHasPerm(companyId, 'canDirectWithdraw') || memberHasPerm(companyId, 'canUseAI') || canCreateEditMaterials(companyId));
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewLowStock') || memberHasPerm(companyId, 'canViewReports') || memberHasPerm(companyId, 'canMoveStock') || memberHasPerm(companyId, 'canDirectWithdraw') || memberHasPerm(companyId, 'canUseAI') || canCreateEditMaterials(companyId);
+        allow create: if isValidId(companyId) && isValidId(alertId) && isVerified()
+          && isValidAlert(incoming(), companyId, alertId)
+          && (isWarehouseStaff(companyId) || isAlmoxarifeOrAdmin(companyId))
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(companyId) && isValidId(alertId) && isVerified()
+          && isValidAlert(incoming(), companyId, alertId)
+          && (isWarehouseStaff(companyId) || isAlmoxarifeOrAdmin(companyId))
+          && incoming().id == existing().id
+          && incoming().companyId == existing().companyId
+          && incoming().materialId == existing().materialId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['materialName', 'materialCode', 'unit', 'currentQuantity', 'minQuantity', 'location', 'criticality', 'acknowledged', 'updatedAt']);
+        allow delete: if isValidId(companyId) && isValidId(alertId) && isVerified() && (isWarehouseStaff(companyId) || isAlmoxarifeOrAdmin(companyId));
+      }
+
+      // Immutable Audit Logs (visible in Histórico for authorized levels)
+      match /auditLogs/{logId} {
+        allow get: if isValidId(companyId) && isValidId(logId) && (isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewHistory'));
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewHistory');
+        allow create: if isValidId(companyId) && isValidId(logId) && isVerified()
+          && isValidAuditLog(incoming(), companyId, logId)
+          && isApprovedMember(companyId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Immutable Structured Level Change History (create + read only; NOBODY can edit or delete, not even Level 1)
+      match /levelChangeLogs/{logId} {
+        allow get: if isValidId(companyId) && isValidId(logId) && (isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewHistory'));
+        allow list: if isCompanyAdmin(companyId) || memberHasPerm(companyId, 'canViewHistory');
+        allow create: if isValidId(companyId) && isValidId(logId) && isVerified()
+          && isValidLevelChangeLog(incoming(), companyId, logId)
+          && (isLevel1(companyId) || canManageLevel2Users(companyId) || canManageUsersRule(companyId))
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      // Online presence (strictly readable ONLY by Level 1 & 2; users can update only their own timestamp and cannot hide/delete it)
+      match /presence/{uid} {
+        allow get: if isValidId(companyId) && isValidId(uid) && isCompanyAdmin(companyId);
+        allow list: if isCompanyAdmin(companyId);
+        allow create, update: if isValidId(companyId) && isValidId(uid) && isVerified()
+          && isApprovedMember(companyId)
+          && request.auth.uid == uid
+          && isValidPresence(incoming(), companyId, uid)
+          && incoming().lastSeenAt == request.time;
+        allow delete: if false;
+      }
+
+      // Per-user tutorial progress (strictly private to each user)
+      match /tutorialState/{uid} {
+        allow get: if isValidId(companyId) && isValidId(uid) && isSignedIn() && request.auth.uid == uid;
+        allow list: if false;
+        allow create, update: if isValidId(companyId) && isValidId(uid) && isVerified()
+          && isApprovedMember(companyId)
+          && request.auth.uid == uid
+          && isValidTutorialState(incoming(), companyId, uid)
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+  }
+}

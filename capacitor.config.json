@@ -1,0 +1,23 @@
+{
+  "appId": "com.umstudios.almox",
+  "appName": "ALMOX Inteligente",
+  "webDir": "dist",
+  "backgroundColor": "#090B0E",
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "https"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1800,
+      "backgroundColor": "#090B0E",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP"
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#090B0E",
+      "overlaysWebView": false
+    }
+  }
+}
